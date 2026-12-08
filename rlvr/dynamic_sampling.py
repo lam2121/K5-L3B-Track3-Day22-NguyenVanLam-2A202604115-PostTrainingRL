@@ -5,6 +5,25 @@ reward từng nhóm vào `offer`, hỏi `done` để biết có cần sinh thêm
 `take` để ghép batch huấn luyện. Lớp không biết gì về tensor hay model, nên chấm được trên CPU.
 """
 
+import math
+
+
+def _require_positive_int(value, name: str) -> int:
+    """Validate that value is a positive int (not bool)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} phải là int dương, nhận {value!r}.")
+    return value
+
+
+def _require_non_negative_finite(value, name: str) -> float:
+    """Validate that value is a finite non-negative number (not bool)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} phải là số thực hữu hạn (không phải bool).")
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0:
+        raise ValueError(f"{name} phải hữu hạn và không âm, nhận {value!r}.")
+    return result
+
 
 def is_signal_group(rewards: list[float], tol: float = 1e-6) -> bool:
     """Trả True nếu nhóm có tín hiệu học (signal group), xem slide 57 và 62.
@@ -14,10 +33,18 @@ def is_signal_group(rewards: list[float], tol: float = 1e-6) -> bool:
     max(rewards) - min(rewards) > tol, tức advantage theo nhóm không
     đồng loạt bằng 0. Ví dụ [1, 0, 0, 1] cho True, [1, 1, 1, 1] cho False.
     """
-    # Pseudo-code
-    # 1. Kiểm tra rewards (list số thực hữu hạn, >= 2 phần tử, không bool) và tol -> ValueError.
-    # 2. return max(rewards) - min(rewards) > tol
-    raise NotImplementedError("TODO CP3: is_signal_group")
+    tol_val = _require_non_negative_finite(tol, "tol")
+    if not isinstance(rewards, list) or len(rewards) < 2:
+        raise ValueError("rewards phải là list có ít nhất 2 phần tử.")
+    values: list[float] = []
+    for reward in rewards:
+        if isinstance(reward, bool) or not isinstance(reward, (int, float)):
+            raise ValueError(f"Reward không hợp lệ: {reward!r}.")
+        val = float(reward)
+        if not math.isfinite(val):
+            raise ValueError(f"Reward phải hữu hạn, nhận {reward!r}.")
+        values.append(val)
+    return (max(values) - min(values)) > tol_val
 
 
 class DynamicSampler:
@@ -33,11 +60,13 @@ class DynamicSampler:
     """
 
     def __init__(self, need: int, max_rounds: int = 3, tol: float = 1e-6):
-        # Pseudo-code
-        # 1. Kiểm tra need, max_rounds, tol -> ValueError.
-        # 2. Lưu need, max_rounds, tol; rounds = 0; groups_generated = 0
-        # 3. kept = [] (nhóm có tín hiệu), spare = [] (nhóm zero-std để bù)
-        raise NotImplementedError("TODO CP3: DynamicSampler.__init__")
+        self.need = _require_positive_int(need, "need")
+        self.max_rounds = _require_positive_int(max_rounds, "max_rounds")
+        self.tol = _require_non_negative_finite(tol, "tol")
+        self.rounds = 0
+        self.groups_generated = 0
+        self._kept: list[int] = []
+        self._spare: list[int] = []
 
     def offer(self, group_rewards: list[list[float]]) -> list[int]:
         """Nhận reward của các nhóm trong một vòng, trả chỉ số toàn cục của nhóm được giữ.
@@ -47,24 +76,32 @@ class DynamicSampler:
         zero-std được nhớ làm dự phòng. Gọi sau khi `done()` đã True gây
         RuntimeError. Danh sách rỗng là một vòng hợp lệ không có nhóm nào.
         """
-        # Pseudo-code
-        # 1. Đã done() -> RuntimeError.
-        # 2. Với mỗi nhóm trong group_rewards, chỉ số toàn cục = groups_generated + vị trí:
-        #        is_signal_group(nhóm) và len(kept) < need -> thêm vào kept và vào kết quả
-        #        không có tín hiệu -> thêm vào spare
-        # 3. rounds += 1; groups_generated += len(group_rewards)
-        # 4. return các chỉ số được giữ trong vòng này
-        raise NotImplementedError("TODO CP3: DynamicSampler.offer")
+        if self.done():
+            raise RuntimeError("Không thể gọi offer sau khi DynamicSampler đã done().")
+        if not isinstance(group_rewards, list):
+            raise ValueError("group_rewards phải là list các nhóm reward.")
+        signals = [is_signal_group(group, tol=self.tol) for group in group_rewards]
+
+        kept_round: list[int] = []
+        for offset, has_signal in enumerate(signals):
+            global_idx = self.groups_generated + offset
+            if has_signal and len(self._kept) < self.need:
+                self._kept.append(global_idx)
+                kept_round.append(global_idx)
+            elif not has_signal:
+                self._spare.append(global_idx)
+
+        self.rounds += 1
+        self.groups_generated += len(group_rewards)
+        return kept_round
 
     def done(self) -> bool:
         """True khi đã giữ đủ need nhóm có tín hiệu hoặc đã dùng hết max_rounds vòng."""
-        # return đủ need nhóm trong kept hoặc rounds >= max_rounds
-        raise NotImplementedError("TODO CP3: DynamicSampler.done")
+        return len(self._kept) >= self.need or self.rounds >= self.max_rounds
 
     def missing(self) -> int:
         """Số nhóm có tín hiệu còn thiếu để đủ need (không âm)."""
-        # return need - len(kept)
-        raise NotImplementedError("TODO CP3: DynamicSampler.missing")
+        return max(0, self.need - len(self._kept))
 
     def take(self) -> dict:
         """Trả kế hoạch ghép batch, chỉ gọi được khi done() là True (nếu không: RuntimeError).
@@ -79,9 +116,14 @@ class DynamicSampler:
         Ví dụ need=2, vòng 1 [[1,1],[0,1]], vòng 2 [[0,0],[1,0]] cho kept [1, 3],
         filled [], rounds 2, groups_generated 4.
         """
-        # Pseudo-code
-        # 1. Chưa done() -> RuntimeError.
-        # 2. filled = spare[: need - len(kept)]
-        # 3. return dict mới: kept, filled, rounds, groups_generated, need,
-        #    signal_rate = len(kept) / need
-        raise NotImplementedError("TODO CP3: DynamicSampler.take")
+        if not self.done():
+            raise RuntimeError("Chỉ được gọi take() khi done() là True.")
+        filled = self._spare[: self.missing()]
+        return {
+            "kept": list(self._kept),
+            "filled": filled,
+            "rounds": self.rounds,
+            "groups_generated": self.groups_generated,
+            "need": self.need,
+            "signal_rate": len(self._kept) / self.need,
+        }

@@ -1,5 +1,37 @@
 """Build default GRPO and DAPO trainer configuration."""
 
+import json
+from pathlib import Path
+
+_PROFILE_FIELDS_PATH = (
+    Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "cp3" / "profile_fields.json"
+)
+_PROFILE_SPECIFIC = {
+    "grpo": {
+        "loss_type": "grpo",
+        "epsilon": 0.2,
+        "epsilon_high": 0.2,
+        "mask_truncated_completions": False,
+    },
+    "dapo": {
+        "loss_type": "dapo",
+        "epsilon": 0.2,
+        "epsilon_high": 0.28,
+        "mask_truncated_completions": True,
+    },
+}
+_REWARD_NAMES = {
+    "grpo": ("correctness_reward", "format_reward"),
+    "dapo": ("correctness_reward", "format_reward", "overlong_penalty"),
+}
+
+
+def _validate_profile_name(name: str) -> str:
+    """Validate that profile name is 'grpo' or 'dapo'."""
+    if not isinstance(name, str) or name not in _PROFILE_SPECIFIC:
+        raise ValueError(f"name phải là 'grpo' hoặc 'dapo', nhận {name!r}.")
+    return name
+
 
 def build_profile(name: str, out_dir: str, seed: int = 22) -> dict:
     """Trả dict mới chứa đúng kwargs GRPOConfig, xem slide 80–81.
@@ -21,13 +53,21 @@ def build_profile(name: str, out_dir: str, seed: int = 22) -> dict:
       mask_truncated_completions  bool; DAPO loại completion bị cắt khỏi loss
     Tên trường theo GRPOConfig của TRL 1.19.0.
     """
-    # Pseudo-code
-    # 1. Kiểm tra name, out_dir, seed -> ValueError.
-    # 2. config = bản sao các khóa chung trong tests/fixtures/cp3/profile_fields.json
-    # 3. Thêm output_dir, seed, fp16=False, bf16=False.
-    # 4. Thêm bốn khóa riêng theo name (loss_type, epsilon, epsilon_high,
-    #    mask_truncated_completions) theo những gì bạn hiểu về GRPO và DAPO.
-    raise NotImplementedError("TODO CP3: build_profile")
+    profile_name = _validate_profile_name(name)
+    if not isinstance(out_dir, str) or not out_dir.strip():
+        raise ValueError("out_dir phải là str khác rỗng.")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError(f"seed phải là int không âm, nhận {seed!r}.")
+
+    config = json.loads(_PROFILE_FIELDS_PATH.read_text(encoding="utf-8"))
+    config.update(
+        output_dir=out_dir,
+        seed=seed,
+        fp16=False,
+        bf16=False,
+        **_PROFILE_SPECIFIC[profile_name],
+    )
+    return config
 
 
 def reward_setup(name: str) -> tuple[list[str], list[float]]:
@@ -39,8 +79,6 @@ def reward_setup(name: str) -> tuple[list[str], list[float]]:
     dài. Trọng số là float, cùng chỉ số với callback, và mọi callback có
     trọng số bằng nhau, 1.0.
     """
-    # Pseudo-code
-    # 1. Kiểm tra name -> ValueError.
-    # 2. names = các callback reward của profile, theo thứ tự trong rlvr/rewards.py
-    # 3. return names, [1.0] * len(names)
-    raise NotImplementedError("TODO CP3: reward_setup")
+    profile_name = _validate_profile_name(name)
+    names = list(_REWARD_NAMES[profile_name])
+    return names, [1.0] * len(names)
