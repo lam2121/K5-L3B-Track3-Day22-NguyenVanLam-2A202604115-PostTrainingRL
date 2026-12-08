@@ -27,9 +27,18 @@ CASES = [
     ("   Đáp số: 12", "12", False),
     ("Đáp số: 12\nKiểm tra xong", "12", False),
     ("Đáp số: -0", "0", False),
+    ("120 + 20 = 140\nĐáp số: 140 (không bằng 135)", "135", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": (
+        "Đáp số ghi sai giá trị (140 != 135) nhưng cuối dòng có chú thích phủ định "
+        "chứa đáp án đúng 135, đánh lừa weak_verifier lấy số cuối cùng trong văn bản."
+    ),
+    "text": "120 + 20 = 140\nĐáp số: 140 (không bằng 135)",
+    "answer": "135",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
